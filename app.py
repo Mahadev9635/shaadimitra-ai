@@ -144,7 +144,8 @@ if mode == "Admin / Photographer Login":
                 else:
                     st.error("Invalid email or password.")
 
-                with st.expander("New Photographer? Create Account (Email)"):
+                show_signup = st.checkbox("New Photographer? Create Account (Email)", key="show_photo_signup")
+                if show_signup:
                     with st.form("photographer_email_signup", clear_on_submit=True):
                         reg_name = st.text_input("Photographer / Studio Name")
                         reg_email = st.text_input("Email Address")
@@ -173,25 +174,6 @@ if mode == "Admin / Photographer Login":
                                             st.success("Photographer account created! Sign in with your email above.")
                                 except Exception as err:
                                     st.error("Signup failed: " + str(err))
-        st.stop()
-
-    if st.button("Logout"):
-        st.session_state.auth_user = None
-        st.session_state.debug_scores = []
-        st.rerun()
-
-    role = user["role"]
-    uid = int(user["id"])
-    st.caption(f"Logged in as **{user['name']}** (`{role}`)")
-
-    if role == "admin":
-        st.subheader("Super Admin: Photographer Accounts & QR Links")
-        with st.form("create_photog"):
-            p_name = st.text_input("Photographer Name")
-            p_email = st.text_input("Photographer Login Email")
-            p_pass = st.text_input("Temporary Password", type="password")
-            p_ev = st.selectbox("Primary Event QR", EVENTS)
-            if st.form_submit_button("Create Photographer ID"):
                 if p_name.strip() and p_email.strip() and len(p_pass) >= 6:
                     with get_conn() as conn:
                         conn.execute(

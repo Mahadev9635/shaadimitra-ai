@@ -136,6 +136,60 @@ def get_supabase_creds():
 
 
 
+
+def restore_supabase_state(conn, wedding_id):
+    import json, urllib.request, urllib.parse
+    url, key, auth_mode = get_supabase_creds()
+    if not url or not key or auth_mode != "service_role":
+        return
+    headers = {"apikey": key, "Authorization": f"Bearer {key}"}
+    try:
+        q = urllib.parse.urlencode({"wedding_id": f"eq.{wedding_id}", "select": "*"})
+        req = urllib.request.Request(f"{url}/rest/v1/users?{q}", headers=headers)
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            users = json.loads(resp.read().decode("utf-8"))
+        for u in users:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO users (wedding_id,email,name,role,password_hash)
+                VALUES (?,?,?,?,?)
+                """,
+                (
+                    str(u.get("wedding_id", wedding_id)),
+                    str(u.get("email", "")).strip().lower(),
+                    str(u.get("name", "")).strip(),
+                    str(u.get("role", "photographer")).strip(),
+                    str(u.get("password_hash", "")),
+                ),
+            )
+    except Exception:
+        pass
+
+    try:
+        ensure_photographer_shoots_table(conn)
+        q2 = urllib.parse.urlencode({"base_wedding_id": f"eq.{wedding_id}", "select": "*"})
+        req2 = urllib.request.Request(f"{url}/rest/v1/photographer_shoots?{q2}", headers=headers)
+        with urllib.request.urlopen(req2, timeout=8) as resp2:
+            shoots = json.loads(resp2.read().decode("utf-8"))
+        for s in shoots:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO photographer_shoots
+                (base_wedding_id, owner_id, shoot_slug, shoot_name, venue, event_name)
+                VALUES (?,?,?,?,?,?)
+                """,
+                (
+                    str(s.get("base_wedding_id", wedding_id)),
+                    int(s.get("owner_id", 0) or 0),
+                    str(s.get("shoot_slug", "default_shoot")),
+                    str(s.get("shoot_name", "Default Shoot")),
+                    str(s.get("venue", "")),
+                    str(s.get("event_name", "Wedding")),
+                ),
+            )
+    except Exception:
+        pass
+
 def fetch_users_from_supabase(wedding_id):
     import json, urllib.request, urllib.parse
     url, key, auth_mode = get_supabase_creds()

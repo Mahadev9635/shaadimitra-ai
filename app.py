@@ -289,6 +289,31 @@ if mode == "Admin / Photographer Login":
         if not engine_available():
             st.warning("Face identity engine (`insightface` + `onnxruntime`) is not installed.")
 
+        with st.expander("Super Admin: Add Photographer & Manage Shoots", expanded=True):
+            _role = (user.get("role") if isinstance(user, dict) else getattr(user, "role", "")) or ""
+            _uid = (user.get("id") if isinstance(user, dict) else getattr(user, "id", 0)) or 0
+            if str(_role).lower() in ("admin", "super_admin", "superadmin"):
+                with st.form("admin_add_photographer_form", clear_on_submit=True):
+                    p_name = st.text_input("Photographer Name")
+                    p_email = st.text_input("Photographer Email")
+                    p_pass = st.text_input("Temporary Password (min 6 chars)", type="password")
+                    if st.form_submit_button("Add Photographer"):
+                        if p_name.strip() and "@" in p_email and len(p_pass.strip()) >= 6:
+                            with get_conn() as conn:
+                                conn.execute(
+                                    "INSERT OR IGNORE INTO users (wedding_id,email,name,role,password_hash) VALUES (?,?,?,?,?)",
+                                    (wid, p_email.strip().lower(), p_name.strip(), "photographer", hash_secret(p_pass.strip())),
+                                )
+                            st.success(f"Photographer added: {p_email.strip().lower()}")
+                            st.rerun()
+                        else:
+                            st.warning("Name, valid email, aur min 6-char password zaroori hai.")
+                with get_conn() as conn:
+                    p_rows = conn.execute("SELECT id, name, email, role FROM users WHERE wedding_id=? ORDER BY id DESC", (wid,)).fetchall()
+                if p_rows:
+                    st.dataframe([dict(r) if hasattr(r, "keys") else {"id": r[0], "name": r[1], "email": r[2], "role": r[3]} for r in p_rows], use_container_width=True)
+            if "render_photographer_shoot_manager" in globals():
+                _m_wid, _m_name, _m_venue = render_photographer_shoot_manager(wid, _uid, user.get("name", "User") if isinstance(user, dict) else "User", base_url, EVENTS if "EVENTS" in globals() else ["Wedding"])
         is_couple = st.checkbox("Mark as Official Couple Photo (sirf aapke event/QR ke liye)")
         files = st.file_uploader("Upload photos (sirf aapke account me save honge)", type=["jpg", "jpeg", "png", "webp"], accept_multiple_files=True)
         if st.button("Upload & Index") and files:

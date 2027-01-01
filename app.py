@@ -14,6 +14,29 @@ def ensure_photographer_shoots_table(conn):
         )
     """)
 
+
+def get_active_shoot_scope(wid, uid):
+    slug = st.session_state.get("active_shoot_slug")
+    try:
+        with get_conn() as conn:
+            ensure_photographer_shoots_table(conn)
+            cols = [r[1] for r in conn.execute("PRAGMA table_info(photos)").fetchall()]
+            if cols and "shoot_slug" not in cols:
+                conn.execute("ALTER TABLE photos ADD COLUMN shoot_slug TEXT DEFAULT ''")
+            if not slug:
+                row = conn.execute(
+                    "SELECT shoot_slug FROM photographer_shoots WHERE base_wedding_id=? AND owner_id=? ORDER BY id DESC LIMIT 1",
+                    (str(wid), int(uid)),
+                ).fetchone()
+                if row:
+                    slug = row[0] if not hasattr(row, "keys") else row["shoot_slug"]
+                    st.session_state["active_shoot_slug"] = slug
+    except Exception:
+        pass
+    slug = (slug or "default").strip()
+    scoped_wid = f"{wid}__{uid}__{slug}"
+    return slug, scoped_wid
+
 def render_photographer_shoot_manager(wid, uid, user_name, base_url, events):
     st.subheader("My Shoots & Locations")
     shoot_rows = []
@@ -80,6 +103,7 @@ def render_photographer_shoot_manager(wid, uid, user_name, base_url, events):
         st.session_state["active_shoot_slug"] = chosen_slug
         chosen_row = next((r for r in shoot_rows if r["shoot_slug"] == chosen_slug), shoot_rows[0])
         active_wid = f"{wid}__{uid}__{chosen_row['shoot_slug']}"
+        st.session_state["active_shoot_wid"] = active_wid
         active_ev = chosen_row["event_name"] or (events[0] if events else "Wedding")
         shoot_qr = f"{base_url}/?{urllib.parse.urlencode({'w': active_wid, 'p': uid, 'ev': active_ev})}"
         st.caption(f"Isolated Scope: `{active_wid}` | Venue: `{chosen_row['venue'] or 'N/A'}`")

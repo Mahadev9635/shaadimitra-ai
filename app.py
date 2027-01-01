@@ -176,6 +176,26 @@ if mode == "Photographer / Admin Upload":
 
     st.caption(f"Total Uploaded Photos: **{len(all_rows)}**")
     if all_rows:
+        confirm_clear = st.checkbox("Confirm deleting all photos and face indexes for this wedding", key="confirm_clear_all_photos")
+        if st.button("Clear All Photos", type="secondary"):
+            if not confirm_clear:
+                st.warning("Tick the confirmation checkbox first.")
+            else:
+                with get_conn() as conn:
+                    targets = conn.execute("SELECT id, storage_key, thumb_key FROM photos WHERE wedding_id=?", (wid,)).fetchall()
+                    photo_ids = [int(r["id"]) for r in targets]
+                    if photo_ids:
+                        placeholders = ",".join("?" for _ in photo_ids)
+                        conn.execute(f"DELETE FROM photo_faces WHERE photo_id IN ({placeholders})", photo_ids)
+                    conn.execute("DELETE FROM photos WHERE wedding_id=?", (wid,))
+                for r in targets:
+                    delete_photo_record(int(r["id"]), r["storage_key"], r["thumb_key"])
+                st.session_state.matched_ids = None
+                st.session_state.debug_scores = []
+                st.success(f"Cleared {len(targets)} photo(s) for {wid}.")
+                st.rerun()
+
+    if all_rows:
         cols = st.columns(3)
         for i, p in enumerate(all_rows):
             with cols[i % 3]:

@@ -1,4 +1,66 @@
 
+def ensure_shoot_date_column(conn):
+    try:
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(photographer_shoots)").fetchall()]
+        if cols and "event_date" not in cols:
+            conn.execute("ALTER TABLE photographer_shoots ADD COLUMN event_date TEXT DEFAULT ''")
+        pcols = [r[1] for r in conn.execute("PRAGMA table_info(photos)").fetchall()]
+        if pcols and "event_date" not in pcols:
+            conn.execute("ALTER TABLE photos ADD COLUMN event_date TEXT DEFAULT ''")
+    except Exception:
+        pass
+
+def render_guest_location_date_filter(wid):
+    shoots = []
+    try:
+        with get_conn() as conn:
+            ensure_photographer_shoots_table(conn)
+            ensure_shoot_date_column(conn)
+            rows = conn.execute(
+                """
+                SELECT DISTINCT shoot_slug, shoot_name, venue, COALESCE(event_date, '') AS event_date
+                FROM photographer_shoots
+                WHERE base_wedding_id=?
+                ORDER BY id DESC
+                """,
+                (str(wid),),
+            ).fetchall()
+            shoots = [
+                dict(r) if hasattr(r, "keys") else {
+                    "shoot_slug": r[0], "shoot_name": r[1], "venue": r[2], "event_date": r[3]
+                }
+                for r in rows
+            ]
+    except Exception:
+        pass
+
+    if not shoots:
+        return None, None
+
+    st.subheader("Select Your Function Location & Date")
+    loc_options = {}
+    for s in shoots:
+        label = f"{s['shoot_name']} ? {s['venue']}" if s.get("venue") else s["shoot_name"]
+        loc_options[s["shoot_slug"]] = label
+
+    sel_slug = st.selectbox(
+        "Location / Function",
+        list(loc_options.keys()),
+        format_func=lambda k: loc_options[k],
+        key="guest_selected_shoot_slug",
+    )
+    dates = sorted({s["event_date"] for s in shoots if s["shoot_slug"] == sel_slug and s.get("event_date")})
+    sel_date = None
+    if dates:
+        sel_date = st.selectbox("Function Date", ["All Dates"] + dates, key="guest_selected_date")
+        if sel_date == "All Dates":
+            sel_date = None
+
+    st.session_state["guest_active_shoot_slug"] = sel_slug
+    st.session_state["guest_active_event_date"] = sel_date or ""
+    return sel_slug, sel_date
+
+
 def ensure_photographer_shoots_table(conn):
     conn.execute("""
         CREATE TABLE IF NOT EXISTS photographer_shoots (

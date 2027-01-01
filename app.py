@@ -1,3 +1,104 @@
+
+def ensure_photographer_shoots_table(conn):
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS photographer_shoots (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            base_wedding_id TEXT NOT NULL,
+            owner_id INTEGER NOT NULL,
+            shoot_slug TEXT NOT NULL,
+            shoot_name TEXT NOT NULL,
+            venue TEXT DEFAULT '',
+            event_name TEXT DEFAULT 'Wedding',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(base_wedding_id, owner_id, shoot_slug)
+        )
+    """)
+
+def render_photographer_shoot_manager(wid, uid, user_name, base_url, events):
+    st.subheader("My Shoots & Locations")
+    shoot_rows = []
+    try:
+        with get_conn() as conn:
+            ensure_photographer_shoots_table(conn)
+            rows = conn.execute(
+                """
+                SELECT id, shoot_slug, shoot_name, venue, event_name, created_at
+                FROM photographer_shoots
+                WHERE base_wedding_id=? AND owner_id=?
+                ORDER BY id DESC
+                """,
+                (str(wid), int(uid)),
+            ).fetchall()
+            shoot_rows = [dict(r) if hasattr(r, "keys") else {
+                "id": r[0], "shoot_slug": r[1], "shoot_name": r[2],
+                "venue": r[3], "event_name": r[4], "created_at": r[5],
+            } for r in rows]
+    except Exception as err:
+        st.warning(f"Shoot list unavailable: {err}")
+
+    with st.form("add_photographer_shoot_form", clear_on_submit=True):
+        c1, c2, c3 = st.columns([2, 2, 1])
+        with c1:
+            new_shoot_name = st.text_input("New Shoot / Identity Name (e.g. Verma-Wedding-2027)")
+        with c2:
+            new_venue = st.text_input("Location / Venue (e.g. Lawn A, Lucknow)")
+        with c3:
+            new_event = st.selectbox("Default Event", events if events else ["Wedding"])
+        add_btn = st.form_submit_button("Add Shoot / Location")
+        if add_btn:
+            sname = new_shoot_name.strip()
+            svenue = new_venue.strip()
+            slug = "".join(c.lower() if c.isalnum() else "_" for c in sname).strip("_")
+            if not sname or not slug:
+                st.error("Shoot / Identity Name required.")
+            else:
+                try:
+                    with get_conn() as conn:
+                        ensure_photographer_shoots_table(conn)
+                        conn.execute(
+                            """
+                            INSERT OR REPLACE INTO photographer_shoots
+                            (base_wedding_id, owner_id, shoot_slug, shoot_name, venue, event_name)
+                            VALUES (?,?,?,?,?,?)
+                            """,
+                            (str(wid), int(uid), slug, sname, svenue, new_event),
+                        )
+                    st.session_state["active_shoot_slug"] = slug
+                    st.session_state["photo_shoot_label"] = sname
+                    st.session_state["photo_shoot_venue"] = svenue
+                    st.success(f"Added & selected: {sname} ({svenue or 'No venue'})")
+                    st.rerun()
+                except Exception as err:
+                    st.error(f"Could not save shoot: {err}")
+
+    options = {r["shoot_slug"]: f"{r['shoot_name']} ? {r['venue'] or 'No venue'} ({r['event_name']})" for r in shoot_rows}
+    selected_slug = st.session_state.get("active_shoot_slug")
+    if options:
+        keys = list(options.keys())
+        idx = keys.index(selected_slug) if selected_slug in keys else 0
+        chosen_slug = st.selectbox("Active Shoot / Location", keys, index=idx, format_func=lambda k: options[k])
+        st.session_state["active_shoot_slug"] = chosen_slug
+        chosen_row = next((r for r in shoot_rows if r["shoot_slug"] == chosen_slug), shoot_rows[0])
+        active_wid = f"{wid}__{uid}__{chosen_row['shoot_slug']}"
+        active_ev = chosen_row["event_name"] or (events[0] if events else "Wedding")
+        shoot_qr = f"{base_url}/?{urllib.parse.urlencode({'w': active_wid, 'p': uid, 'ev': active_ev})}"
+        st.caption(f"Isolated Scope: `{active_wid}` | Venue: `{chosen_row['venue'] or 'N/A'}`")
+        st.code(shoot_qr, language=None)
+        st.dataframe(
+            [
+                {
+                    "Shoot Identity": r["shoot_name"],
+                    "Location": r["venue"],
+                    "Event": r["event_name"],
+                    "Bucket Key": f"{wid}__{uid}__{r['shoot_slug']}",
+                }
+                for r in shoot_rows
+            ],
+            use_container_width=True,
+        )
+        return active_wid, chosen_row["shoot_name"], chosen_row["venue"]
+    return str(wid), "", ""
+
 import os
 import json, os, socket, urllib.parse
 from pathlib import Path

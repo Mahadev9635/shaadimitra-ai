@@ -225,56 +225,87 @@ def fetch_users_from_supabase(wedding_id):
         return []
 
 def sync_shoot_to_supabase(row: dict):
-    import json, urllib.request
-    url, key, auth_mode = get_supabase_creds()
-    if not url or not key or auth_mode != "service_role":
-        return False
-    req = urllib.request.Request(
-        f"{url}/rest/v1/photographer_shoots",
-        data=json.dumps([row]).encode("utf-8"),
-        method="POST",
-        headers={
-            "apikey": key,
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-            "Prefer": "resolution=merge-duplicates,return=minimal",
-        },
+    ok, _ = save_state_to_gist(shoots=[dict(row)])
+    return ok
+
+def save_state_to_gist(users=None, shoots=None):
+    import json, urllib.request, os
+    gist_id = os.getenv("GITHUB_GIST_ID", "")
+    token = os.getenv("GITHUB_GIST_TOKEN", "")
+    try:
+        if "st" in globals() and hasattr(st, "secrets"):
+            gist_id = gist_id or st.secrets.get("GITHUB_GIST_ID", "")
+            token = token or st.secrets.get("GITHUB_GIST_TOKEN", "")
+    except Exception:
+        pass
+    if not gist_id or not token:
+        return False, "Missing GITHUB_GIST_ID or GITHUB_GIST_TOKEN"
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "User-Agent": "shaadimitra-ai",
+    }
+    state = {"users": [], "shoots": []}
+    try:
+        get_req = urllib.request.Request(f"https://api.github.com/gists/{gist_id}", headers=headers)
+        with urllib.request.urlopen(get_req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        files = data.get("files") or {}
+        fobj = files.get("shaadimitra_state.json") or next(iter(files.values()), None)
+        if fobj and fobj.get("content"):
+            loaded = json.loads(fobj["content"])
+            state["users"] = list(loaded.get("users", []))
+            state["shoots"] = list(loaded.get("shoots", []))
+    except Exception:
+        pass
+
+    if users:
+        by_email = {str(u.get("email", "")).strip().lower(): u for u in state["users"]}
+        for u in users:
+            em = str(u.get("email", "")).strip().lower()
+            if em:
+                by_email[em] = u
+        state["users"] = list(by_email.values())
+
+    if shoots:
+        by_slug = {
+            (str(s.get("base_wedding_id", "")), str(s.get("shoot_slug", ""))): s
+            for s in state["shoots"]
+        }
+        for s in shoots:
+            key = (str(s.get("base_wedding_id", "")), str(s.get("shoot_slug", "")))
+            by_slug[key] = s
+        state["shoots"] = list(by_slug.values())
+
+    payload = json.dumps({
+        "files": {
+            "shaadimitra_state.json": {
+                "content": json.dumps(state, indent=2)
+            }
+        }
+    }).encode("utf-8")
+    patch_req = urllib.request.Request(
+        f"https://api.github.com/gists/{gist_id}",
+        data=payload,
+        method="PATCH",
+        headers=headers,
     )
     try:
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            return 200 <= resp.status < 300
-    except Exception:
-        return False
+        with urllib.request.urlopen(patch_req, timeout=8) as resp:
+            return 200 <= resp.status < 300, f"Gist HTTP {resp.status}"
+    except Exception as exc:
+        return False, str(exc)
 
 def sync_user_to_supabase(wedding_id, email, name, role, password_hash):
-    import json, urllib.request
-    url, key = get_supabase_creds()
-    if not url or not key:
-        return False, "Missing SUPABASE_URL or SUPABASE_ANON_KEY"
-    endpoint = f"{url}/rest/v1/users"
-    payload = json.dumps([{
+    row = {
         "wedding_id": str(wedding_id),
         "email": str(email).strip().lower(),
         "name": str(name).strip(),
         "role": str(role).strip(),
         "password_hash": str(password_hash),
-    }]).encode("utf-8")
-    req = urllib.request.Request(
-        endpoint,
-        data=payload,
-        method="POST",
-        headers={
-            "apikey": key,
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-            "Prefer": "resolution=merge-duplicates,return=minimal",
-        },
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            return 200 <= resp.status < 300, f"HTTP {resp.status}"
-    except Exception as exc:
-        return False, str(exc)
+    }
+    return save_state_to_gist(users=[row])
 
 def shaadimitra_persistence_status():
     import os

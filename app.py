@@ -145,19 +145,36 @@ if mode == "Admin / Photographer Login":
                     st.error("Invalid email or password.")
 
                 show_signup = st.checkbox("New Photographer? Create Account (Email)", key="show_photo_signup")
+                show_signup = st.checkbox("New Photographer? Create Account (Email)", key="show_photo_signup")
                 if show_signup:
-                    if p_name.strip() and p_email.strip() and len(p_pass) >= 6:
-                        with get_conn() as conn:
-                            conn.execute(
-                                "INSERT INTO users (wedding_id,email,name,role,password_hash) VALUES (?,?,?,?,?)",
-                                (wid, p_email.strip(), p_name.strip(), "photographer", hash_secret(p_pass)),
-                            )
-                        st.success(f"Created photographer ID for {p_email.strip()}")
-                        st.rerun()
-                    else:
-                        st.warning("Name, email, and password (min 6 chars) required.")
-
-
+                    with st.form("photographer_email_signup", clear_on_submit=True):
+                        reg_name = st.text_input("Photographer / Studio Name")
+                        reg_email = st.text_input("Email Address")
+                        reg_pass = st.text_input("Password (min 6 chars)", type="password")
+                        reg_submit = st.form_submit_button("Create Photographer Account")
+                        if reg_submit:
+                            rn = reg_name.strip()
+                            re_email = reg_email.strip().lower()
+                            rp = reg_pass.strip()
+                            if not rn or "@" not in re_email or "." not in re_email.split("@")[-1] or len(rp) < 6:
+                                st.error("Enter a valid name, email address, and password (min 6 chars).")
+                            else:
+                                try:
+                                    with get_conn() as conn:
+                                        exists = conn.execute(
+                                            "SELECT id FROM users WHERE wedding_id=? AND LOWER(email)=LOWER(?)",
+                                            (wid, re_email),
+                                        ).fetchone()
+                                        if exists:
+                                            st.error("This email is already registered.")
+                                        else:
+                                            conn.execute(
+                                                "INSERT INTO users (wedding_id,email,name,role,password_hash) VALUES (?,?,?,?,?)",
+                                                (wid, re_email, rn, "photographer", hash_secret(rp)),
+                                            )
+                                            st.success("Photographer account created! Sign in with your email above.")
+                                except Exception as err:
+                                    st.error("Signup failed: " + str(err))
         with get_conn() as conn:
             photogs = conn.execute(
                 "SELECT id, name, email FROM users WHERE wedding_id=? AND role='photographer' ORDER BY id DESC",

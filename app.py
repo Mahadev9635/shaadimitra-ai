@@ -3,7 +3,7 @@ from pathlib import Path
 import streamlit as st
 from auth.security import hash_secret, validate_upload, verify_secret
 from database.db import get_conn, init_db
-from services.face_match_onnx import engine_available, extract_embeddings_from_path, match_photo_ids
+from services.face_match_onnx import engine_available, extract_embeddings_from_path, match_photo_ids, score_photo_rows
 from services.qr_invites import qr_png
 from storage.media_store import build_zip, save_photo
 
@@ -74,6 +74,8 @@ if "matched_ids" not in st.session_state:
     st.session_state.matched_ids = None
 if "selfie_nonce" not in st.session_state:
     st.session_state.selfie_nonce = 0
+if "debug_scores" not in st.session_state:
+    st.session_state.debug_scores = []
 
 mode = st.sidebar.radio("Mode", ["Guest (QR Selfie Match)", "Photographer / Admin Upload"])
 st.sidebar.markdown("---")
@@ -139,6 +141,26 @@ if mode == "Photographer / Admin Upload":
 
     st.markdown("---")
     st.subheader("2. Uploaded Photos Manager (Dekhein / Couple Set / Delete)")
+    if st.button("Re-Index Existing Photos"):
+        if not engine_available():
+            st.warning("Face engine is not installed; embeddings remain empty until installed.")
+        else:
+            with get_conn() as conn:
+                rows = conn.execute("SELECT id, storage_key FROM photos WHERE wedding_id=?", (wid,)).fetchall()
+                done = 0
+                with st.spinner(f"Re-indexing {len(rows)} photos..."):
+                    for r in rows:
+                        embs = extract_embeddings_from_path(r["storage_key"])
+                        conn.execute(
+                            "INSERT INTO photo_faces (photo_id, wedding_id, embeddings_json, is_couple_photo) "
+                            "VALUES (?, ?, ?, 0) "
+                            "ON CONFLICT(photo_id) DO UPDATE SET embeddings_json = excluded.embeddings_json",
+                            (r["id"], wid, json.dumps(embs)),
+                        )
+                        done += 1
+            st.success(f"Re-indexed {done} photo(s).")
+            st.rerun()
+
     with get_conn() as conn:
         all_rows = conn.execute(
             """
@@ -211,17 +233,22 @@ else:
                     rows = [
                         dict(r)
                         for r in conn.execute(
-                            "SELECT photo_id, embeddings_json FROM photo_faces WHERE wedding_id=?",
+                            "SELECT pf.photo_id, pf.embeddings_json, p.filename, p.event_name "
+                            "FROM photo_faces pf JOIN photos p ON p.id = pf.photo_id "
+                            "WHERE pf.wedding_id=?",
                             (wid,),
                         ).fetchall()
                     ]
                 with st.spinner("Matching your face..."):
-                    ids = match_photo_ids(selfie.getvalue(), rows, threshold=threshold)
+                    scored_rows = score_photo_rows(selfie.getvalue(), rows, threshold=threshold)
+                    ids = [int(r["photo_id"]) for r in scored_rows if r["matched"]]
                 st.session_state.matched_ids = ids
+                st.session_state.debug_scores = scored_rows
                 st.rerun()
     with c2:
         if st.button("Clear Selfie & Reset"):
             st.session_state.matched_ids = None
+            st.session_state.debug_scores = []
             st.session_state.selfie_nonce += 1
             st.rerun()
 
@@ -241,6 +268,10 @@ else:
         st.image(couple["storage_key"], width=320)
         with open(couple["storage_key"], "rb") as fh:
             st.download_button("Download Couple Photo", fh.read(), file_name=couple["filename"], key="dl_couple")
+
+    if st.session_state.get("admin_ok") and st.session_state.get("debug_scores"):
+        with st.expander("Admin Debug: Selfie Cosine Scores per Photo", expanded=True):
+            st.dataframe(st.session_state["debug_scores"], use_container_width=True)
 
     st.subheader("🪪 Sirf Aapke Matching Photos")
     matched_ids = st.session_state.matched_ids

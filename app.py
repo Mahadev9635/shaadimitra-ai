@@ -169,19 +169,43 @@ def get_strict_shoot_context(conn, wid, uid, events):
 
 def fetch_shoot_photos(conn, wid, uid, shoot_slug):
     try:
-        return conn.execute(
-            """
-            SELECT * FROM photos
-            WHERE owner_id=? AND COALESCE(shoot_slug, 'default_shoot')=?
-            ORDER BY id DESC
-            """,
-            (int(uid), str(shoot_slug)),
-        ).fetchall()
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(photos)").fetchall()]
     except Exception:
-        return conn.execute(
-            "SELECT * FROM photos WHERE wedding_id=? AND owner_id=? ORDER BY id DESC",
-            (str(wid), int(uid)),
-        ).fetchall()
+        return []
+    if not cols:
+        return []
+    if "shoot_slug" not in cols:
+        try:
+            conn.execute("ALTER TABLE photos ADD COLUMN shoot_slug TEXT DEFAULT 'default_shoot'")
+            cols.append("shoot_slug")
+        except Exception:
+            pass
+
+    clauses = []
+    params = []
+    if "owner_id" in cols and uid:
+        clauses.append("owner_id=?")
+        params.append(int(uid))
+    if "shoot_slug" in cols and shoot_slug:
+        clauses.append("COALESCE(shoot_slug, 'default_shoot')=?")
+        params.append(str(shoot_slug))
+    if not clauses and "wedding_id" in cols:
+        clauses.append("wedding_id=?")
+        params.append(str(wid))
+
+    sql = "SELECT * FROM photos"
+    if clauses:
+        sql += " WHERE " + " AND ".join(clauses)
+    if "id" in cols:
+        sql += " ORDER BY id DESC"
+
+    try:
+        return conn.execute(sql, tuple(params)).fetchall()
+    except Exception:
+        try:
+            return conn.execute("SELECT * FROM photos").fetchall()
+        except Exception:
+            return []
 
 def render_photographer_shoot_manager(wid, uid, user_name, base_url, events):
     # PERSISTENCE_BANNER_SHOWN

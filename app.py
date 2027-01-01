@@ -23,6 +23,17 @@ def get_base_url() -> str:
     except Exception:
         return "http://localhost:8501"
 
+def delete_photo_record(photo_id: int, storage_key: str, thumb_key: str) -> None:
+    with get_conn() as conn:
+        conn.execute("DELETE FROM photo_faces WHERE photo_id=?", (photo_id,))
+        conn.execute("DELETE FROM photos WHERE id=?", (photo_id,))
+    for p in (storage_key, thumb_key):
+        if p and Path(p).exists():
+            try:
+                Path(p).unlink()
+            except Exception:
+                pass
+
 with get_conn() as conn:
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS photo_faces (
@@ -65,8 +76,6 @@ if "selfie_nonce" not in st.session_state:
     st.session_state.selfie_nonce = 0
 
 mode = st.sidebar.radio("Mode", ["Guest (QR Selfie Match)", "Photographer / Admin Upload"])
-
-# Sidebar QR always visible for both Guest and Admin
 st.sidebar.markdown("---")
 st.sidebar.image(qr_png(qr_url), caption="Scan QR for Gallery", width=160)
 st.sidebar.caption(qr_url)
@@ -97,8 +106,9 @@ if mode == "Photographer / Admin Upload":
     if not engine_available():
         st.warning("Face identity engine (`insightface` + `onnxruntime`) is not installed in this environment.")
 
+    st.subheader("1. Upload New Photos")
     ev = st.selectbox("Event", EVENTS)
-    is_couple = st.checkbox("Mark as 1 Official Couple (Bride & Groom) Photo")
+    is_couple = st.checkbox("Mark uploaded photo as Official Couple (Bride & Groom) Photo")
     files = st.file_uploader("Upload wedding photos", type=["jpg", "jpeg", "png", "webp"], accept_multiple_files=True)
     if st.button("Upload & Index Faces") and files:
         with get_conn() as conn:
@@ -127,12 +137,61 @@ if mode == "Photographer / Admin Upload":
         st.success("Uploaded and indexed!")
         st.rerun()
 
+    st.markdown("---")
+    st.subheader("2. Uploaded Photos Manager (Dekhein / Couple Set / Delete)")
+    with get_conn() as conn:
+        all_rows = conn.execute(
+            """
+            SELECT p.*, COALESCE(pf.embeddings_json, '[]') AS embeddings_json,
+                   COALESCE(pf.is_couple_photo, 0) AS is_couple_photo
+            FROM photos p
+            LEFT JOIN photo_faces pf ON pf.photo_id = p.id
+            WHERE p.wedding_id=?
+            ORDER BY p.id DESC
+            """,
+            (wid,),
+        ).fetchall()
+
+    st.caption(f"Total Uploaded Photos: **{len(all_rows)}**")
+    if all_rows:
+        cols = st.columns(3)
+        for i, p in enumerate(all_rows):
+            with cols[i % 3]:
+                img_p = p["thumb_key"] if p["thumb_key"] and Path(p["thumb_key"]).exists() else p["storage_key"]
+                if Path(img_p).exists():
+                    st.image(img_p, use_container_width=True)
+                try:
+                    face_cnt = len(json.loads(p["embeddings_json"] or "[]"))
+                except Exception:
+                    face_cnt = 0
+                badge = " | 💑 Couple Photo" if p["is_couple_photo"] else ""
+                st.caption(f"**{p['event_name']}** — {p['filename']} ({face_cnt} faces){badge}")
+                b1, b2 = st.columns(2)
+                with b1:
+                    if st.button("Set Couple", key=f"cp_{p['id']}"):
+                        with get_conn() as conn:
+                            conn.execute("UPDATE photo_faces SET is_couple_photo=0 WHERE wedding_id=?", (wid,))
+                            conn.execute(
+                                "INSERT INTO photo_faces (photo_id, wedding_id, embeddings_json, is_couple_photo) "
+                                "VALUES (?, ?, ?, 1) "
+                                "ON CONFLICT(photo_id) DO UPDATE SET is_couple_photo=1",
+                                (p["id"], wid, p["embeddings_json"] or "[]"),
+                            )
+                        st.rerun()
+                with b2:
+                    if st.button("🗑️ Delete", key=f"del_{p['id']}"):
+                        delete_photo_record(p["id"], p["storage_key"], p["thumb_key"])
+                        st.rerun()
+    else:
+        st.info("Abhi koi photo upload nahi hui hai.")
+
 else:
     top_l, top_r = st.columns([2, 1])
     with top_l:
-        st.subheader("Step 1: QR Scan -> Consent -> Selfie Upload")
+        st.subheader("Step 1: Consent & Selfie Upload")
         consent = st.checkbox("I give explicit consent to match my selfie in this session only.")
         selfie = st.file_uploader("Apni selfie / photo upload karein", type=["jpg", "jpeg", "png", "webp"], key=f"selfie_{st.session_state.selfie_nonce}")
+        threshold = st.slider("Match Strictness (zyada = sirf exact match)", min_value=0.45, max_value=0.75, value=0.55, step=0.05)
     with top_r:
         st.image(qr_png(qr_url), caption="Gallery QR Code", width=165)
         st.caption(qr_url)
@@ -146,7 +205,7 @@ else:
                 st.warning("Please upload your selfie first.")
             elif not engine_available():
                 st.session_state.matched_ids = []
-                st.error("Face identity engine is not installed in this environment. Install `insightface` and `onnxruntime` to enable real face matching.")
+                st.error("Face identity engine is not installed in this environment.")
             else:
                 with get_conn() as conn:
                     rows = [
@@ -157,7 +216,7 @@ else:
                         ).fetchall()
                     ]
                 with st.spinner("Matching your face..."):
-                    ids = match_photo_ids(selfie.getvalue(), rows)
+                    ids = match_photo_ids(selfie.getvalue(), rows, threshold=threshold)
                 st.session_state.matched_ids = ids
                 st.rerun()
     with c2:
@@ -188,7 +247,7 @@ else:
     if matched_ids is None:
         st.info("QR scan karke apni selfie upload karein aur **Find My Photos** dabayein.")
     elif not matched_ids:
-        st.info("Aapke face se match karne wali koi photo nahi mili (ya face engine installed nahi hai).")
+        st.info("Aapke face se match karne wali koi photo nahi mili. Strictness thoda kam (0.50) karke try karein.")
     else:
         placeholders = ",".join("?" for _ in matched_ids)
         with get_conn() as conn:

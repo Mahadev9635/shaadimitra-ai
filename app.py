@@ -37,6 +37,79 @@ def get_active_shoot_scope(wid, uid):
     scoped_wid = f"{wid}__{uid}__{slug}"
     return slug, scoped_wid
 
+
+def get_strict_shoot_context(conn, wid, uid, events):
+    ensure_photographer_shoots_table(conn)
+    try:
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(photos)").fetchall()]
+        if cols:
+            if "shoot_slug" not in cols:
+                conn.execute("ALTER TABLE photos ADD COLUMN shoot_slug TEXT DEFAULT 'default'")
+            if "shoot_name" not in cols:
+                conn.execute("ALTER TABLE photos ADD COLUMN shoot_name TEXT DEFAULT 'Default Shoot'")
+            if "venue" not in cols:
+                conn.execute("ALTER TABLE photos ADD COLUMN venue TEXT DEFAULT ''")
+    except Exception:
+        pass
+
+    rows = conn.execute(
+        """
+        SELECT shoot_slug, shoot_name, venue, event_name
+        FROM photographer_shoots
+        WHERE base_wedding_id=? AND owner_id=?
+        ORDER BY id DESC
+        """,
+        (str(wid), int(uid)),
+    ).fetchall()
+    shoots = [
+        dict(r) if hasattr(r, "keys") else {
+            "shoot_slug": r[0], "shoot_name": r[1], "venue": r[2], "event_name": r[3]
+        }
+        for r in rows
+    ]
+    if not shoots:
+        default_slug = "default_shoot"
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO photographer_shoots
+            (base_wedding_id, owner_id, shoot_slug, shoot_name, venue, event_name)
+            VALUES (?,?,?,?,?,?)
+            """,
+            (str(wid), int(uid), default_slug, "Default Shoot", "", events[0] if events else "Wedding"),
+        )
+        shoots = [{
+            "shoot_slug": default_slug,
+            "shoot_name": "Default Shoot",
+            "venue": "",
+            "event_name": events[0] if events else "Wedding",
+        }]
+
+    key = f"active_shoot_slug_{wid}_{uid}"
+    slug = st.session_state.get(key)
+    valid_slugs = [s["shoot_slug"] for s in shoots]
+    if slug not in valid_slugs:
+        slug = valid_slugs[0]
+        st.session_state[key] = slug
+    active = next(s for s in shoots if s["shoot_slug"] == slug)
+    scoped_wid = f"{wid}__p{uid}__{active['shoot_slug']}"
+    return active, shoots, scoped_wid
+
+def fetch_shoot_photos(conn, wid, uid, shoot_slug):
+    try:
+        return conn.execute(
+            """
+            SELECT * FROM photos
+            WHERE owner_id=? AND COALESCE(shoot_slug, 'default_shoot')=?
+            ORDER BY id DESC
+            """,
+            (int(uid), str(shoot_slug)),
+        ).fetchall()
+    except Exception:
+        return conn.execute(
+            "SELECT * FROM photos WHERE wedding_id=? AND owner_id=? ORDER BY id DESC",
+            (str(wid), int(uid)),
+        ).fetchall()
+
 def render_photographer_shoot_manager(wid, uid, user_name, base_url, events):
     st.subheader("My Shoots & Locations")
     shoot_rows = []
@@ -339,6 +412,16 @@ if mode == "Admin / Photographer Login":
             if "render_photographer_shoot_manager" in globals():
                 _m_wid, _m_name, _m_venue = render_photographer_shoot_manager(wid, _uid, user.get("name", "User") if isinstance(user, dict) else "User", base_url, EVENTS if "EVENTS" in globals() else ["Wedding"])
         is_couple = st.checkbox("Mark as Official Couple Photo (sirf aapke event/QR ke liye)")
+        # STRICT_SHOOT_QR_PANEL
+        _uid = int(user.get("id", 0) if isinstance(user, dict) else getattr(user, "id", 0) or 0)
+        _evs = EVENTS if "EVENTS" in globals() else ["Haldi", "Mehndi", "Sangeet", "Wedding", "Reception"]
+        with get_conn() as _conn:
+            _active_shoot, _all_shoots, _scoped_wid = get_strict_shoot_context(_conn, wid, _uid, _evs)
+            _shoot_photos = fetch_shoot_photos(_conn, wid, _uid, _active_shoot["shoot_slug"])
+        _shoot_qr = f"{base_url}/?{urllib.parse.urlencode({'w': _scoped_wid, 'p': _uid, 'ev': _active_shoot['event_name'] or _evs[0]})}"
+        st.info(f"Active Shoot: **{_active_shoot['shoot_name']}** | Location: **{_active_shoot['venue'] or 'N/A'}** | Photos in this shoot: **{len(_shoot_photos)}**")
+        st.image(qr_png(_shoot_qr), caption=f"{_active_shoot['shoot_name']} QR", width=160)
+        st.code(_shoot_qr, language=None)
         files = st.file_uploader("Upload photos (sirf aapke account me save honge)", type=["jpg", "jpeg", "png", "webp"], accept_multiple_files=True)
         if st.button("Upload & Index") and files:
             with get_conn() as conn:

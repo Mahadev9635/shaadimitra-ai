@@ -100,6 +100,17 @@ def get_active_shoot_scope(wid, uid):
     return slug, scoped_wid
 
 
+
+def shaadimitra_persistence_status():
+    import os
+    has_supabase = bool(os.getenv("SUPABASE_URL") or os.getenv("DATABASE_URL"))
+    try:
+        if "st" in globals() and hasattr(st, "secrets"):
+            has_supabase = has_supabase or bool(st.secrets.get("SUPABASE_URL") or st.secrets.get("DATABASE_URL"))
+    except Exception:
+        pass
+    return has_supabase
+
 def get_strict_shoot_context(conn, wid, uid, events):
     ensure_photographer_shoots_table(conn)
     try:
@@ -173,6 +184,9 @@ def fetch_shoot_photos(conn, wid, uid, shoot_slug):
         ).fetchall()
 
 def render_photographer_shoot_manager(wid, uid, user_name, base_url, events):
+    # PERSISTENCE_BANNER_SHOWN
+    if not shaadimitra_persistence_status():
+        st.warning("Ephemeral storage active: Streamlit Cloud reboot resets local SQLite/files. Configure Supabase/Postgres secrets for permanent data.")
     st.subheader("My Shoots & Locations")
     shoot_rows = []
     try:

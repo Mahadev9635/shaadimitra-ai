@@ -144,6 +144,7 @@ if mode == "Admin / Photographer Login":
                 else:
                     st.error("Invalid email or password.")
 
+                show_signup = st.checkbox("New Photographer? Create Account (Email)", key="show_photo_signup")
                 if show_signup:
                     if p_name.strip() and p_email.strip() and len(p_pass) >= 6:
                         with get_conn() as conn:

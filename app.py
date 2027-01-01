@@ -1,6 +1,10 @@
 
 def ensure_shoot_date_column(conn):
     try:
+        try:
+            maybe_restore_supabase(conn, globals().get('DEFAULT_WEDDING_ID', 'default'))
+        except Exception:
+            pass
         cols = [r[1] for r in conn.execute("PRAGMA table_info(photographer_shoots)").fetchall()]
         if cols and "event_date" not in cols:
             conn.execute("ALTER TABLE photographer_shoots ADD COLUMN event_date TEXT DEFAULT ''")

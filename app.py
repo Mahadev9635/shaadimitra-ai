@@ -61,6 +61,20 @@ def render_guest_location_date_filter(wid):
     return sel_slug, sel_date
 
 
+
+def maybe_restore_supabase(conn, wedding_id="default"):
+    try:
+        import streamlit as st
+        wid = str(wedding_id or globals().get("DEFAULT_WEDDING_ID") or "default")
+        flag = f"_shaadimitra_restored_{wid}"
+        if st.session_state.get(flag):
+            return
+        restore_supabase_state(conn, wid)
+        conn.commit()
+        st.session_state[flag] = True
+    except Exception:
+        pass
+
 def ensure_photographer_shoots_table(conn):
     conn.execute("""
         CREATE TABLE IF NOT EXISTS photographer_shoots (

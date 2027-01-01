@@ -105,14 +105,35 @@ def get_active_shoot_scope(wid, uid):
 def get_supabase_creds():
     import os
     url = os.getenv("SUPABASE_URL", "")
-    key = os.getenv("SUPABASE_ANON_KEY", "") or os.getenv("SUPABASE_PUBLISHABLE_KEY", "")
+    secret_key = (
+        os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+        or os.getenv("SUPABASE_SECRET_KEY", "")
+    )
+    anon_key = (
+        os.getenv("SUPABASE_ANON_KEY", "")
+        or os.getenv("SUPABASE_PUBLISHABLE_KEY", "")
+    )
     try:
         if "st" in globals() and hasattr(st, "secrets"):
             url = url or st.secrets.get("SUPABASE_URL", "")
-            key = key or st.secrets.get("SUPABASE_ANON_KEY", "") or st.secrets.get("SUPABASE_PUBLISHABLE_KEY", "")
+            secret_key = (
+                secret_key
+                or st.secrets.get("SUPABASE_SERVICE_ROLE_KEY", "")
+                or st.secrets.get("SUPABASE_SECRET_KEY", "")
+            )
+            anon_key = (
+                anon_key
+                or st.secrets.get("SUPABASE_ANON_KEY", "")
+                or st.secrets.get("SUPABASE_PUBLISHABLE_KEY", "")
+            )
     except Exception:
         pass
-    return str(url).rstrip("/"), str(key)
+    key = str(secret_key or "").strip()
+    auth_mode = "service_role" if key else "anon_blocked"
+    if not key and str(anon_key or "").strip():
+        auth_mode = "anon_readonly"
+    return str(url).rstrip("/"), key, auth_mode
+
 
 def sync_user_to_supabase(wedding_id, email, name, role, password_hash):
     import json, urllib.request

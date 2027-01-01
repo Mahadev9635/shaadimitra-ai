@@ -18,6 +18,10 @@ if "user" not in st.session_state:
     st.session_state.user = None
 if "gallery_unlocked" not in st.session_state:
     st.session_state.gallery_unlocked = False
+if "selfie_nonce" not in st.session_state:
+    st.session_state.selfie_nonce = 0
+if "album_filter_active" not in st.session_state:
+    st.session_state.album_filter_active = False
 
 st.markdown("""
 <style>
@@ -38,8 +42,8 @@ w_map = {f"{w['title']} ({w['id']})": w for w in weddings}
 qp = st.query_params
 qp_wedding = qp.get("wedding", "")
 qp_code = qp.get("code", "")
-default_idx = 0
 w_keys = list(w_map.keys())
+default_idx = 0
 if qp_wedding:
     for i, k in enumerate(w_keys):
         if f"({qp_wedding})" in k:
@@ -49,7 +53,6 @@ selected_label = st.sidebar.selectbox("Wedding Workspace", w_keys, index=default
 wedding = w_map[selected_label]
 wid = wedding["id"]
 
-# Auth box
 if st.session_state.user is None:
     st.markdown('<div class="hero-card"><h2>ShaadiMitra AI</h2><p>Indian Wedding Management, QR Photo Gallery & Standalone AI</p></div>', unsafe_allow_html=True)
     with st.form("login_form"):
@@ -70,6 +73,7 @@ st.sidebar.caption(f"Logged in: {st.session_state.user['name']} ({role})")
 if st.sidebar.button("Logout"):
     st.session_state.user = None
     st.session_state.gallery_unlocked = False
+    st.session_state.album_filter_active = False
     st.rerun()
 
 nav_options = ["Photo Gallery (QR)", "Dashboard", "AI Assistant", "Guests & Check-in", "Budget & Vendors", "Catering Calc", "Events & Invites", "Tasks & Backup"]
@@ -81,6 +85,8 @@ if page == "Photo Gallery (QR)":
     gallery_url = f"{base_url}/?wedding={wid}&code={wedding['gallery_code']}"
     c1, c2 = st.columns([2, 1])
     with c1:
+        if qp_code and qp_code == wedding["gallery_code"]:
+            st.session_state.gallery_unlocked = True
         st.write(f"**Shareable Link:** `{gallery_url}`")
         pin_input = st.text_input("Gallery Access PIN (Demo: 1234)", type="password")
         if st.button("Unlock Private Gallery") or role in ("admin", "photographer"):
@@ -117,12 +123,49 @@ if page == "Photo Gallery (QR)":
                 st.rerun()
 
     if st.session_state.gallery_unlocked:
-        filter_ev = st.selectbox("Filter by Event", ["All"] + EVENTS)
+        filter_ev = st.selectbox("Filter by Event Album", ["All"] + EVENTS)
         with get_conn() as conn:
             if filter_ev == "All":
                 photos = conn.execute("SELECT * FROM photos WHERE wedding_id=? ORDER BY id DESC", (wid,)).fetchall()
             else:
                 photos = conn.execute("SELECT * FROM photos WHERE wedding_id=? AND event_name=? ORDER BY id DESC", (wid, filter_ev)).fetchall()
+
+        with st.expander("Privacy Consent & Session Controls"):
+            st.caption("Guest names are never attached to photos. Consent is logged per session and can be revoked anytime.")
+            consent = st.checkbox("I give explicit consent to log my gallery session for event browsing.", key="gallery_consent")
+            uploader_key = f"consent_ref_{st.session_state.selfie_nonce}"
+            _ = st.file_uploader("Optional reference photo (kept in browser session only; not saved to disk)", type=["jpg", "jpeg", "png"], key=uploader_key)
+            sess_key = st.session_state.get("face_session", uuid.uuid4().hex[:12])
+            st.session_state["face_session"] = sess_key
+
+            c_log, c_del = st.columns(2)
+            with c_log:
+                if st.button("Save Session Consent"):
+                    if not consent:
+                        st.warning("Please check the consent box first.")
+                    else:
+                        with get_conn() as conn:
+                            conn.execute(
+                                "INSERT INTO consent_logs (wedding_id,session_token,consent_given,deleted) VALUES (?,?,1,0)",
+                                (wid, sess_key),
+                            )
+                        st.session_state.album_filter_active = True
+                        st.success("Consent recorded for this session. Use the event album filter below.")
+                        st.rerun()
+
+            with c_del:
+                if st.button("Revoke Consent & Clear Session"):
+                    with get_conn() as conn:
+                        conn.execute(
+                            "UPDATE consent_logs SET deleted=1 WHERE wedding_id=? AND session_token=?",
+                            (wid, sess_key),
+                        )
+                    st.session_state.album_filter_active = False
+                    st.session_state.selfie_nonce += 1
+                    st.session_state["face_session"] = uuid.uuid4().hex[:12]
+                    st.success("Session consent marked deleted and local uploader cleared.")
+                    st.rerun()
+
         if photos:
             zip_bytes = build_zip([p["storage_key"] for p in photos])
             st.download_button("⬇️ Bulk Download (ZIP)", data=zip_bytes, file_name=f"{wid}_gallery.zip", mime="application/zip")
@@ -137,21 +180,6 @@ if page == "Photo Gallery (QR)":
                             st.download_button("Download", fh.read(), file_name=p["filename"], key=f"dl_{p['id']}")
         else:
             st.info("No photos in this album yet.")
-
-        with st.expander("Optional AI Face Search (Consent-Gated)"):
-            st.caption("No face recognition model is pre-trained here; names are never exposed. Consent is logged and deletable.")
-            consent = st.checkbox("I give explicit consent to process my selfie only for this session.")
-            selfie = st.file_uploader("Upload selfie", type=["jpg", "jpeg", "png"], key="selfie_up")
-            sess_key = st.session_state.get("face_session", uuid.uuid4().hex[:12])
-            st.session_state["face_session"] = sess_key
-            if consent and selfie:
-                with get_conn() as conn:
-                    conn.execute("INSERT INTO consent_logs (wedding_id,session_token,consent_given,deleted) VALUES (?,?,1,0)", (wid, sess_key))
-                st.info("Selfie-matching engine not installed in lightweight mode; showing album filter instead.")
-            if st.button("Delete Selfie & Consent Record"):
-                with get_conn() as conn:
-                    conn.execute("UPDATE consent_logs SET deleted=1 WHERE wedding_id=? AND session_token=?", (wid, sess_key))
-                st.success("Session consent marked deleted.")
 
 elif page == "Dashboard":
     st.header("📊 Wedding Command Dashboard")
@@ -263,4 +291,3 @@ elif page == "Tasks & Backup":
         dest = Path("backups") / f"shaadimitra_backup_{uuid.uuid4().hex[:8]}.db"
         shutil.copy2(DB_PATH, dest)
         st.success(f"Backup saved: {dest}")
-

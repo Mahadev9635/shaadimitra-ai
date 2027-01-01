@@ -220,6 +220,9 @@ if mode == "Admin / Photographer Login":
     else:
         # Strict Photographer Isolation
         ev = st.selectbox("Event Album", EVENTS)
+        _u = st.session_state.get('auth_user') or st.session_state.get('user') or {}
+        uid = locals().get('uid') or st.session_state.get('uid') or (_u.get('id') if isinstance(_u, dict) else '') or ''
+        ev = locals().get('ev') or ''
         my_ev_qr = f"{base_url}/?{urllib.parse.urlencode({'w': wid, 'p': uid, 'ev': ev})}"
         st.write(f"**Aapka Event QR Link ({ev}):** `{my_ev_qr}`")
         st.image(qr_png(my_ev_qr), caption=f"{user['name']} - {ev} QR", width=160)

@@ -135,6 +135,45 @@ def get_supabase_creds():
     return str(url).rstrip("/"), key, auth_mode
 
 
+
+def fetch_users_from_supabase(wedding_id):
+    import json, urllib.request, urllib.parse
+    url, key, auth_mode = get_supabase_creds()
+    if not url or not key or auth_mode != "service_role":
+        return []
+    q = urllib.parse.urlencode({"wedding_id": f"eq.{wedding_id}", "select": "*"})
+    req = urllib.request.Request(
+        f"{url}/rest/v1/users?{q}",
+        headers={"apikey": key, "Authorization": f"Bearer {key}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return []
+
+def sync_shoot_to_supabase(row: dict):
+    import json, urllib.request
+    url, key, auth_mode = get_supabase_creds()
+    if not url or not key or auth_mode != "service_role":
+        return False
+    req = urllib.request.Request(
+        f"{url}/rest/v1/photographer_shoots",
+        data=json.dumps([row]).encode("utf-8"),
+        method="POST",
+        headers={
+            "apikey": key,
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+            "Prefer": "resolution=merge-duplicates,return=minimal",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            return 200 <= resp.status < 300
+    except Exception:
+        return False
+
 def sync_user_to_supabase(wedding_id, email, name, role, password_hash):
     import json, urllib.request
     url, key = get_supabase_creds()

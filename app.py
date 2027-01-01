@@ -62,12 +62,25 @@ with get_conn() as conn:
     # Bootstrap admin ONLY if zero admin accounts exist yet (no hardcoded password in UI)
     admin_cnt = conn.execute("SELECT COUNT(*) AS c FROM users WHERE wedding_id=? AND role='admin'", (wid,)).fetchone()["c"]
     if admin_cnt == 0:
-        boot_email = os.getenv("BOOT_ADMIN_EMAIL", "superadmin@shaadimitra.in")
-        boot_pass = os.getenv("BOOT_ADMIN_PASS", "ChangeMe@123")
+        boot_email = get_secret_or_env("BOOT_ADMIN_EMAIL", "superadmin@shaadimitra.in")
+        boot_pass = get_secret_or_env("BOOT_ADMIN_PASS", "ChangeMe@123")
         conn.execute(
             "INSERT INTO users (wedding_id,email,name,role,password_hash) VALUES (?,?,?,?,?)",
             (wid, boot_email, "Super Admin", "admin", hash_secret(boot_pass)),
         )
+    elif get_secret_or_env("FORCE_RESET_ADMIN", "") == "1":
+        boot_email = get_secret_or_env("BOOT_ADMIN_EMAIL", "")
+        boot_pass = get_secret_or_env("BOOT_ADMIN_PASS", "")
+        if boot_email and boot_pass:
+            cur = conn.execute(
+                "UPDATE users SET email=?, password_hash=? WHERE wedding_id=? AND role='admin'",
+                (boot_email, hash_secret(boot_pass), wid),
+            )
+            if cur.rowcount == 0:
+                conn.execute(
+                    "INSERT INTO users (wedding_id,email,name,role,password_hash) VALUES (?,?,?,?,?)",
+                    (wid, boot_email, "Super Admin", "admin", hash_secret(boot_pass)),
+                )
 
 EVENTS = ["Haldi", "Mehendi", "Sangeet", "Baraat", "Wedding", "Reception"]
 qp = st.query_params

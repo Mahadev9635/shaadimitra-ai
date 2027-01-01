@@ -1,4 +1,4 @@
-﻿import json, os, uuid
+﻿import json, os, socket
 from pathlib import Path
 import streamlit as st
 from auth.security import hash_secret, validate_upload, verify_secret
@@ -9,6 +9,19 @@ from storage.media_store import build_zip, save_photo
 
 st.set_page_config(page_title="ShaadiMitra AI Face Gallery", page_icon="📸", layout="wide")
 init_db()
+
+def get_base_url() -> str:
+    env_url = os.getenv("APP_BASE_URL", "").strip().rstrip("/")
+    if env_url:
+        return env_url
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return f"http://{ip}:8501"
+    except Exception:
+        return "http://localhost:8501"
 
 with get_conn() as conn:
     conn.executescript("""
@@ -34,12 +47,14 @@ with get_conn() as conn:
     wid = w["id"]
 
 EVENTS = ["Haldi", "Mehendi", "Sangeet", "Baraat", "Wedding", "Reception"]
+base_url = get_base_url()
+qr_url = f"{base_url}/?w={wid}"
 
 st.markdown("""
 <style>
 .hero {background:linear-gradient(135deg,#3b0a14 0%,#8b1e2b 55%,#c59b27 100%);color:#fff;padding:16px 20px;border-radius:12px;margin-bottom:14px;}
 </style>
-<div class="hero"><h2>📸 AI Face Identity Wedding Gallery</h2><p>QR scan karein, apni selfie dein — AI sirf wahi photos dikhayega jinme aap hain.</p></div>
+<div class="hero"><h2>📸 AI Face Identity Wedding Gallery</h2><p>QR scan karein, apni selfie upload karein — sirf wahi photos dikhengi jinme aap hain.</p></div>
 """, unsafe_allow_html=True)
 
 if "admin_ok" not in st.session_state:
@@ -50,6 +65,11 @@ if "selfie_nonce" not in st.session_state:
     st.session_state.selfie_nonce = 0
 
 mode = st.sidebar.radio("Mode", ["Guest (QR Selfie Match)", "Photographer / Admin Upload"])
+
+# Sidebar QR always visible for both Guest and Admin
+st.sidebar.markdown("---")
+st.sidebar.image(qr_png(qr_url), caption="Scan QR for Gallery", width=160)
+st.sidebar.caption(qr_url)
 
 if mode == "Photographer / Admin Upload":
     if not st.session_state.admin_ok:
@@ -73,13 +93,9 @@ if mode == "Photographer / Admin Upload":
         st.session_state.admin_ok = False
         st.rerun()
 
-    base_url = os.getenv("APP_BASE_URL", "http://localhost:8501")
-    qr_url = f"{base_url}/?w={wid}"
-    st.write(f"**Guest QR Link:** `{qr_url}`")
-    st.image(qr_png(qr_url), caption="Guests scan this QR", width=170)
-
+    st.write(f"**QR Link:** `{qr_url}`")
     if not engine_available():
-        st.warning("Face engine (`insightface` + `onnxruntime`) is not installed yet. Photos will upload, but AI face matching won't run until installed.")
+        st.warning("Face identity engine (`insightface` + `onnxruntime`) is not installed in this environment.")
 
     ev = st.selectbox("Event", EVENTS)
     is_couple = st.checkbox("Mark as 1 Official Couple (Bride & Groom) Photo")
@@ -112,9 +128,14 @@ if mode == "Photographer / Admin Upload":
         st.rerun()
 
 else:
-    st.subheader("Step 1: Consent & Selfie (No Family Code Needed)")
-    consent = st.checkbox("I give explicit consent to match my selfie against this wedding's photos in this session only.")
-    selfie = st.file_uploader("Upload your selfie", type=["jpg", "jpeg", "png", "webp"], key=f"selfie_{st.session_state.selfie_nonce}")
+    top_l, top_r = st.columns([2, 1])
+    with top_l:
+        st.subheader("Step 1: QR Scan -> Consent -> Selfie Upload")
+        consent = st.checkbox("I give explicit consent to match my selfie in this session only.")
+        selfie = st.file_uploader("Apni selfie / photo upload karein", type=["jpg", "jpeg", "png", "webp"], key=f"selfie_{st.session_state.selfie_nonce}")
+    with top_r:
+        st.image(qr_png(qr_url), caption="Gallery QR Code", width=165)
+        st.caption(qr_url)
 
     c1, c2 = st.columns(2)
     with c1:
@@ -122,7 +143,7 @@ else:
             if not consent:
                 st.warning("Please check consent first.")
             elif not selfie:
-                st.warning("Please upload a selfie.")
+                st.warning("Please upload your selfie first.")
             elif not engine_available():
                 st.session_state.matched_ids = []
                 st.error("Face identity engine is not installed in this environment. Install `insightface` and `onnxruntime` to enable real face matching.")
@@ -145,7 +166,6 @@ else:
             st.session_state.selfie_nonce += 1
             st.rerun()
 
-    # Optional 1 couple photo
     with get_conn() as conn:
         couple = conn.execute(
             """
@@ -166,9 +186,9 @@ else:
     st.subheader("🪪 Sirf Aapke Matching Photos")
     matched_ids = st.session_state.matched_ids
     if matched_ids is None:
-        st.info("Upar selfie upload karke **Find My Photos** dabayein. Bina match ke koi guest photo list nahi dikhegi.")
+        st.info("QR scan karke apni selfie upload karein aur **Find My Photos** dabayein.")
     elif not matched_ids:
-        st.info("Aapke face se match karne wali koi photo nahi mili.")
+        st.info("Aapke face se match karne wali koi photo nahi mili (ya face engine installed nahi hai).")
     else:
         placeholders = ",".join("?" for _ in matched_ids)
         with get_conn() as conn:

@@ -1,4 +1,5 @@
-﻿import json, os, socket, urllib.parse
+import os
+import json, os, socket, urllib.parse
 from pathlib import Path
 import streamlit as st
 from auth.security import hash_secret, validate_upload, verify_secret
@@ -8,6 +9,17 @@ from services.qr_invites import qr_png
 from storage.media_store import build_zip, save_photo
 
 st.set_page_config(page_title="ShaadiMitra AI Face Gallery", page_icon="📸", layout="wide")
+def get_secret_or_env(key: str, default: str = "") -> str:
+    try:
+        import streamlit as st
+        if key in st.secrets:
+            val = str(st.secrets[key]).strip()
+            if val:
+                return val
+    except Exception:
+        pass
+    return os.getenv(key, default).strip()
+
 init_db()
 
 def get_base_url() -> str:
